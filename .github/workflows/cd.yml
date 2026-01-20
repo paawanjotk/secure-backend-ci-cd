@@ -41,20 +41,23 @@ jobs:
           sed -i "s|DOCKER_IMAGE_NAME_PLACEHOLDER|business-api:${{ github.event.workflow_run.head_sha }}|g" k8s/deployment.yaml
           sed -i "s|imagePullPolicy: Always|imagePullPolicy: Never|g" k8s/deployment.yaml
           cat k8s/deployment.yaml
+
+      # 4. Deploy to Kubernetes
+      - name: Deploy to Kubernetes
         run: |
           kubectl apply -f k8s/service.yaml
           kubectl apply -f k8s/deployment.yaml
           kubectl get deployments
           kubectl get services
 
-      # 4. Wait for Rollout (Verification)
+      # 5. Wait for Rollout (Verification)
       - name: Wait for Rollout to obtain status
         run: |
           kubectl rollout status deployment/business-api-deployment --timeout=120s
           kubectl get pods -o wide
           kubectl get services
 
-      # 5. Port Forward for Testing
+      # 6. Port Forward for Testing
       - name: Port Forward for DAST
         run: |
           # Forward the service port using kubectl so localhost:8080 maps to the service
@@ -62,7 +65,7 @@ jobs:
           # Wait for port forward to establish
           sleep 10
 
-      # 6. Health Check
+      # 7. Health Check
       - name: Verify Deployment Health
         run: |
           # Wait for the application to be ready
@@ -78,7 +81,7 @@ jobs:
           echo "❌ Application failed to become healthy"
           exit 1
 
-      # 7. DAST Scan (OWASP ZAP)
+      # 8. DAST Scan (OWASP ZAP)
       - name: Run OWASP ZAP Baseline Scan
         uses: zaproxy/action-baseline@v0.14.0
         with:
@@ -87,7 +90,7 @@ jobs:
           allow_issue_writing: false
           artifact_name: 'zap-scan-report'
 
-      # 8. Run API Tests
+      # 9. Run API Tests
       - name: Run API Tests
         run: |
           echo "Testing API Endpoints..."
@@ -102,7 +105,7 @@ jobs:
           
           echo "✅ API Tests Completed"
 
-      # 9. Upload DAST Report
+      # 10. Upload DAST Report
       - name: Upload ZAP Report
         if: always()
         uses: actions/upload-artifact@v4
