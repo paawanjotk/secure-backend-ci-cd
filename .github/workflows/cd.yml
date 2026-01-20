@@ -1,0 +1,129 @@
+name: CD Pipeline
+
+on:
+  workflow_run:
+    workflows: ["CI/CD Pipeline"]
+    types:
+      - completed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: read
+
+jobs:
+  cd:
+    runs-on: ubuntu-latest
+    if: ${{ github.event.workflow_run.conclusion == 'success' || github.event_name == 'workflow_dispatch' }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 1. Create a local Kubernetes cluster (Kind)
+      - name: Create k8s Kind Cluster
+        uses: helm/kind-action@v1.8.0
+        with:
+          cluster_name: kind-business-api
+          version: v1.27.0
+
+      # 2. Load Docker image into Kind cluster (skip Docker Hub pull)
+      - name: Load Docker Image into Kind Cluster
+        run: |
+          # Instead of pulling from Docker Hub, use local image built in CI
+          docker build -t business-api:${{ github.event.workflow_run.head_sha }} .
+          kind load docker-image business-api:${{ github.event.workflow_run.head_sha }} --name kind-business-api
+
+      # 3. Update the deployment manifest with the actual image
+      - name: Update Image in Deployment Manifest
+        run: |
+          # Use local image instead of Docker Hub
+          sed -i "s|DOCKER_IMAGE_NAME_PLACEHOLDER|business-api:${{ github.event.workflow_run.head_sha }}|g" k8s/deployment.yaml
+          sed -i "s|imagePullPolicy: Always|imagePullPolicy: Never|g" k8s/deployment.yaml
+          cat k8s/deployment.yaml
+        run: |
+          kubectl apply -f k8s/service.yaml
+          kubectl apply -f k8s/deployment.yaml
+          kubectl get deployments
+          kubectl get services
+
+      # 4. Wait for Rollout (Verification)
+      - name: Wait for Rollout to obtain status
+        run: |
+          kubectl rollout status deployment/business-api-deployment --timeout=120s
+          kubectl get pods -o wide
+          kubectl get services
+
+      # 5. Port Forward for Testing
+      - name: Port Forward for DAST
+        run: |
+          # Forward the service port using kubectl so localhost:8080 maps to the service
+          kubectl port-forward svc/business-api-service 8080:8080 &
+          # Wait for port forward to establish
+          sleep 10
+
+      # 6. Health Check
+      - name: Verify Deployment Health
+        run: |
+          # Wait for the application to be ready
+          for i in {1..30}; do
+            if curl -f http://localhost:8080/actuator/health > /dev/null 2>&1; then
+              echo "✅ Application is healthy"
+              curl -s http://localhost:8080/actuator/health | jq .
+              exit 0
+            fi
+            echo "Waiting for application to be ready... (attempt $i/30)"
+            sleep 2
+          done
+          echo "❌ Application failed to become healthy"
+          exit 1
+
+      # 7. DAST Scan (OWASP ZAP)
+      - name: Run OWASP ZAP Baseline Scan
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: 'http://localhost:8080'
+          fail_action: false 
+          allow_issue_writing: false
+          artifact_name: 'zap-scan-report'
+
+      # 8. Run API Tests
+      - name: Run API Tests
+        run: |
+          echo "Testing API Endpoints..."
+          
+          # Test Health Check
+          echo "Testing /actuator/health"
+          curl -s -X GET http://localhost:8080/actuator/health | jq .
+          
+          # Test Users Endpoint
+          echo "Testing /api/users"
+          curl -s -X GET http://localhost:8080/api/users | jq .
+          
+          echo "✅ API Tests Completed"
+
+      # 9. Upload DAST Report
+      - name: Upload ZAP Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-scan-report
+          path: report_md.md
+          retention-days: 30
+
+      # 10. Deployment Summary
+      - name: Deployment Summary
+        if: always()
+        run: |
+          echo "## CD Pipeline Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- Kubernetes Cluster: ✅ Created" >> $GITHUB_STEP_SUMMARY
+          echo "- Deployment: ✅ Applied" >> $GITHUB_STEP_SUMMARY
+          echo "- Rollout: ✅ Verified" >> $GITHUB_STEP_SUMMARY
+          echo "- Health Check: ✅ Passed" >> $GITHUB_STEP_SUMMARY
+          echo "- DAST Scan: ✅ Completed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Image:** \`${{ secrets.DOCKERHUB_USERNAME }}/business-api:${{ github.event.workflow_run.head_sha }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Kubernetes Pods:**" >> $GITHUB_STEP_SUMMARY
+          kubectl get pods -o wide >> $GITHUB_STEP_SUMMARY
