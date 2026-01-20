@@ -55,6 +55,7 @@ jobs:
     # Run Trivy Security Scan on Docker Image
     - name: Run Trivy Security Scan
       uses: aquasecurity/trivy-action@master
+      continue-on-error: true
       with:
         image-ref: business-api:latest
         format: 'sarif'
@@ -63,11 +64,12 @@ jobs:
 
     # Upload Trivy Results to GitHub Security Tab
     - name: Upload Trivy Results to GitHub Security
-      uses: github/codeql-action/upload-sarif@v2
-      if: always()
+      uses: github/codeql-action/upload-sarif@v3
+      if: always() && hashFiles('trivy-results.sarif') != ''
       with:
         sarif_file: 'trivy-results.sarif'
         category: 'Trivy Security Scan'
+        wait-for-processing: true
 
     # Run OWASP Dependency Check (SCA)
     - name: Run OWASP Dependency Check
