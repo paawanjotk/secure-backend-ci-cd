@@ -1,7 +1,7 @@
 # Multi-stage Dockerfile for Spring Boot REST API
 
 # Stage 1: Build stage
-FROM maven:3.8.1-openjdk-17 AS builder
+FROM maven:3.9-eclipse-temurin-17 AS builder
 
 # Set working directory
 WORKDIR /build
@@ -15,7 +15,7 @@ COPY checkstyle.xml .
 RUN mvn clean package -DskipTests
 
 # Stage 2: Runtime stage
-FROM openjdk:17-jdk-slim
+FROM eclipse-temurin:17-jre-alpine
 
 # Set working directory
 WORKDIR /app
